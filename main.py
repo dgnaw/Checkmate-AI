@@ -5,20 +5,20 @@ import math
 from engine import *
 
 # --- Cấu hình Kích thước & Màu sắc ---
-BOARD_WIDTH = 720  # Tăng độ rộng bàn cờ để ô vuông to ra
+BOARD_WIDTH = 720
 UI_WIDTH = 220
 WIDTH = BOARD_WIDTH + UI_WIDTH
 HEIGHT = BOARD_WIDTH
-TILE = BOARD_WIDTH // 8  # TILE lúc này sẽ là 90x90
-PIECE_SIZE = 80  # Ép cứng kích thước quân cờ giữ nguyên ở 80x80
+TILE = BOARD_WIDTH // 8
+PIECE_SIZE = 80
 
-# Bảng màu cao cấp (Phong cách Modern Wood)
+# Bảng màu cao cấp
 COLOR_LIGHT = (238, 238, 210)
 COLOR_DARK = (118, 150, 86)
-COLOR_SELECTED = (246, 246, 105, 200)  # Vàng neon sáng khi chọn
-COLOR_LAST_MOVE = (186, 202, 68, 150)  # Vàng xanh cho ô vừa đi
-COLOR_HINT = (0, 0, 0, 40)  # Dấu chấm gợi ý
-COLOR_CHECK = (235, 97, 80)  # Đỏ pastel cảnh báo chiếu
+COLOR_SELECTED = (246, 246, 105, 200)
+COLOR_LAST_MOVE = (186, 202, 68, 150)
+COLOR_HINT = (0, 0, 0, 40)
+COLOR_CHECK = (235, 97, 80)
 
 
 class AnimatedPiece(arcade.Sprite):
@@ -28,15 +28,16 @@ class AnimatedPiece(arcade.Sprite):
         path = os.path.join(base_path, "assets", f"{piece_name}.png")
         super().__init__(path)
 
-        # Cố định kích thước quân cờ (không dùng TILE nữa để tránh quân cờ bị to theo ô)
-        self.width = PIECE_SIZE
-        self.height = PIECE_SIZE
+        # SỬA LỖI: Không ép self.width nữa.
+        # Tự động tính tỷ lệ chuẩn (base_scale) để ảnh luôn hiển thị đúng 80px dù ảnh gốc to cỡ nào.
+        self.base_scale = PIECE_SIZE / self.texture.width
+        self.scale = self.base_scale
 
         # Lưu vị trí tọa độ lưới
         self.grid_r = r
         self.grid_c = c
 
-        # Lưu vị trí đích đến của quân cờ (Vẫn căn giữa theo kích thước TILE mới)
+        # Lưu vị trí đích đến của quân cờ
         self.target_x = c * TILE + TILE // 2
         self.target_y = (7 - r) * TILE + TILE // 2
 
@@ -44,8 +45,10 @@ class AnimatedPiece(arcade.Sprite):
         self.center_y = self.target_y
 
         self.easing_speed = 0.18
-        self.current_scale = 1.0
-        self.target_scale = 1.0
+
+        # Dùng hệ số nhân (multiplier) thay vì gán trực tiếp scale
+        self.current_scale_multi = 1.0
+        self.target_scale_multi = 1.0
 
     def update(self, delta_time: float = 0.0):
         # 1. Hiệu ứng trượt (Lerp)
@@ -57,13 +60,14 @@ class AnimatedPiece(arcade.Sprite):
                 self.center_x = self.target_x
                 self.center_y = self.target_y
 
-        # 2. Hiệu ứng phóng to/thu nhỏ (Scale Lerp)
-        if self.current_scale != self.target_scale:
-            self.current_scale += (self.target_scale - self.current_scale) * 0.2
-            if abs(self.target_scale - self.current_scale) < 0.01:
-                self.current_scale = self.target_scale
+        # 2. Hiệu ứng phóng to/thu nhỏ an toàn
+        if self.current_scale_multi != self.target_scale_multi:
+            self.current_scale_multi += (self.target_scale_multi - self.current_scale_multi) * 0.2
+            if abs(self.target_scale_multi - self.current_scale_multi) < 0.01:
+                self.current_scale_multi = self.target_scale_multi
 
-            self.scale = (self.current_scale, self.current_scale)
+            # Scale thực tế hiển thị = Tỷ lệ chuẩn (80px) * Hệ số phóng to
+            self.scale = self.base_scale * self.current_scale_multi
 
 
 class ChessGame(arcade.Window):
@@ -72,7 +76,6 @@ class ChessGame(arcade.Window):
         self.base_path = os.path.dirname(__file__)
         arcade.set_background_color((33, 35, 41))
 
-        # --- UI Manager ---
         self.manager = arcade.gui.UIManager()
         self.manager.enable()
         self.v_box = arcade.gui.UIBoxLayout(space_between=15)
@@ -104,6 +107,20 @@ class ChessGame(arcade.Window):
             }
         }
 
+        self.ai_modes = [
+            {"id": "random", "name": "Bot: Easy"},
+            {"id": "hybrid", "name": "Bot: Medium"},
+            {"id": "minimax", "name": "Bot: Hard"}
+        ]
+        self.current_ai_index = 1
+
+        self.difficulty_btn = arcade.gui.UIFlatButton(
+            text=self.ai_modes[self.current_ai_index]["name"],
+            width=170,
+            style=btn_style
+        )
+        self.difficulty_btn.on_click = self.on_click_difficulty
+
         self.pause_btn = arcade.gui.UIFlatButton(text="Pause", width=170, style=btn_style)
         self.pause_btn.on_click = self.on_click_pause
 
@@ -113,6 +130,7 @@ class ChessGame(arcade.Window):
         self.new_game_btn = arcade.gui.UIFlatButton(text="New Game", width=170, style=btn_style)
         self.new_game_btn.on_click = self.on_click_new_game
 
+        self.v_box.add(self.difficulty_btn)
         self.v_box.add(self.pause_btn)
         self.v_box.add(self.rollback_btn)
         self.v_box.add(self.new_game_btn)
@@ -156,6 +174,13 @@ class ChessGame(arcade.Window):
         self.last_move = self.move_log[-1][0] if self.move_log else None
         self.sync_sprites()
 
+    def on_click_difficulty(self, event):
+        if self.is_ai_thinking or (len(self.move_log) > 0 and not self.game_over):
+            return
+
+        self.current_ai_index = (self.current_ai_index + 1) % len(self.ai_modes)
+        self.difficulty_btn.text = self.ai_modes[self.current_ai_index]["name"]
+
     def on_click_pause(self, event):
         if self.game_over: return
         self.is_paused = not self.is_paused
@@ -188,13 +213,14 @@ class ChessGame(arcade.Window):
 
     def on_update(self, delta_time):
         self.time_elapsed += delta_time
-        self.piece_sprite_list.update()
 
         for sprite in self.piece_sprite_list:
             if self.selected and sprite.grid_r == self.selected[0] and sprite.grid_c == self.selected[1]:
-                sprite.target_scale = 1.15
+                sprite.target_scale_multi = 1.15
             else:
-                sprite.target_scale = 1.0
+                sprite.target_scale_multi = 1.0
+
+        self.piece_sprite_list.update()
 
     def on_draw(self):
         self.clear()
@@ -230,9 +256,8 @@ class ChessGame(arcade.Window):
         # 3. Vẽ tất cả quân cờ
         self.piece_sprite_list.draw()
 
-        # 3.5 VẼ TỌA ĐỘ A-H VÀ 1-8 (Căn lề tuyệt đối vào sát góc ô)
+        # 3.5 VẼ TỌA ĐỘ A-H VÀ 1-8
         for i in range(8):
-            # Số 1-8
             color = COLOR_LIGHT if i % 2 != 0 else COLOR_DARK
             arcade.draw_text(
                 text=str(8 - i),
@@ -245,7 +270,6 @@ class ChessGame(arcade.Window):
                 anchor_y="top"
             )
 
-            # Chữ a-h
             color = COLOR_LIGHT if i % 2 == 0 else COLOR_DARK
             arcade.draw_text(
                 text=chr(97 + i),
@@ -310,7 +334,7 @@ class ChessGame(arcade.Window):
             self.is_ai_thinking = False
             return
 
-        AI_TYPE = "hybrid"
+        AI_TYPE = self.ai_modes[self.current_ai_index]["id"]
         ai_move = None
         if not is_checkmate(self.board, "b", self.move_log) and not is_stalemate(self.board, "b", self.move_log):
             if AI_TYPE == "random":
@@ -353,14 +377,18 @@ class ChessGame(arcade.Window):
                 self.move_log.append((move, self.board[move[0]][move[1]]))
                 self.board = make_move(self.board, move)
                 self.last_move = move
-                self.sync_sprites(animate_move=move)
-
                 self.selected, self.valid_moves = None, []
+                self.sync_sprites(animate_move=move)
 
                 self.is_ai_thinking = True
                 arcade.schedule(self.make_ai_move, 0.4)
             else:
-                self.selected, self.valid_moves = None, []
+                if self.board[r][c] and self.board[r][c][0] == "w":
+                    self.selected = (r, c)
+                    self.valid_moves = [m for m in get_valid_moves(self.board, "w", self.move_log) if
+                                        m[0] == r and m[1] == c]
+                else:
+                    self.selected, self.valid_moves = None, []
 
 
 if __name__ == "__main__":

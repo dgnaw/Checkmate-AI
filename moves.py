@@ -15,7 +15,6 @@ TILE = WIDTH // 8
 #     anchor_x="center" # Căn lề để dễ điều khiển vị trí
 # )
 
-
 arcade.draw_text(
     "CHECK!",
     300,             # Tọa độ x
